@@ -1,0 +1,31 @@
+name: Wolt Store Monitor
+
+on:
+  schedule:
+    # 08:30-08:50 по Баку (04:30-04:50 UTC)
+    - cron: "30,40,50 4 * * *"
+    # 09:00-23:59 по Баку (05:00-19:59 UTC)
+    - cron: "*/10 5-19 * * *"
+  workflow_dispatch:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: pip install requests
+
+      - name: Run Wolt check
+        env:
+          WOLT_URL: ${{ secrets.WOLT_URL }}
+          BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
+          CHAT_ID: ${{ secrets.CHAT_ID }}
+        run: python check_wolt.py
