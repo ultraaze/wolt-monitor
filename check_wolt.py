@@ -2,6 +2,7 @@ import os
 from datetime import datetime, time
 from zoneinfo import ZoneInfo
 import requests
+from playwright.sync_api import sync_playwright
 
 RAW_URLS = os.environ["WOLT_URL"]
 BOT_TOKEN = os.environ["BOT_TOKEN"]
@@ -35,20 +36,18 @@ def send_telegram(text: str):
         timeout=15,
     )
 
-def check_venue_online(slug: str) -> bool | None:
-    """Проверяет реальный статус online через API Wolt."""
-    api_url = f"https://restaurant-api.wolt.com/v3/venues/slug/{slug}"
-    headers = {"User-Agent": "Mozilla/5.0"}
-    r = requests.get(api_url, headers=headers, timeout=20)
-    r.raise_for_status()
-    data = r.json()
+def check_page_status(page, url: str) -> str:
+    page.goto(url, wait_until="domcontentloaded", timeout=30000)
+    # Ждём 4 секунды, чтобы интерфейс Wolt точно прогрузился
+    page.wait_for_timeout(4000)
+    # Читаем только ВИДИМЫЙ пользователю текст страницы
+    visible_text = page.locator("body").inner_text().lower()
 
-    results = data.get("results")
-    if isinstance(results, list) and results:
-        return results[0].get("online")
-    if isinstance(data, dict) and "online" in data:
-        return data.get("online")
-    return None
+    if "оффлайн" in visible_text or "offline" in visible_text:
+        return "offline"
+    if "открыто до" in visible_text or "open until" in visible_text:
+        return "online"
+    return "unknown"
 
 def main():
     if not is_working_hours_baku():
@@ -57,21 +56,23 @@ def main():
 
     urls = parse_urls(RAW_URLS)
 
-    for url in urls:
-        slug = url.rstrip("/").split("/")[-1]
-        name = get_store_name(url)
-        try:
-            is_online = check_venue_online(slug)
-            print(f"{name} ({slug}): online = {is_online}")
+    with sync_playwright() as p:
+        browser = p.chromium.launch(headless=True)
+        context = browser.new_context(locale="ru-RU")
+        page = context.new_page()
 
-            if is_online is False:
-                send_telegram(
-                    f"⚠️ Wolt: магазин «{name}» сейчас НЕ В СЕТИ."
-                )
-            elif is_online is None:
-                print(f"Не удалось определить поле online для {slug}")
-        except Exception as e:
-            print(f"Ошибка при проверке {url}: {e}")
+        for url in urls:
+            name = get_store_name(url)
+            try:
+                status = check_page_status(page, url)
+                print(f"{name}: status = {status}")
+
+                if status == "offline":
+                    send_telegram(f"⚠️ Wolt: магазин «{name}» сейчас НЕ В СЕТИ.")
+            except Exception as e:
+                print(f"Ошибка при проверке {name}: {e}")
+
+        browser.close()
 
 if __name__ == "__main__":
     main()
