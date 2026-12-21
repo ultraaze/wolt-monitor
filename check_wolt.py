@@ -11,15 +11,6 @@ BAKU_TZ = ZoneInfo("Asia/Baku")
 WORK_START = time(8, 30)
 WORK_END = time(23, 59)
 
-CLOSED_KEYWORDS = [
-    "Temporarily offline",
-    "Closed",
-    "Закрыто",
-    "Временно недоступно",
-    "Bağlıdır",
-    "Müvəqqəti bağlıdır",
-]
-
 def parse_urls(raw: str) -> list[str]:
     parts = raw.replace(",", "\n").splitlines()
     return [u.strip() for u in parts if u.strip()]
@@ -28,8 +19,8 @@ def get_store_name(url: str) -> str:
     lower = url.lower()
     if "medinacharms" in lower:
         return "Medina Charms"
-    if "100" in lower or "xirdavat" in lower or "meloch" in lower:
-        return "100 мелочей"
+    if "aura-1001-xrdavat" in lower or "aura" in lower:
+        return "Aura Home"
     return url.rstrip("/").split("/")[-1]
 
 def is_working_hours_baku() -> bool:
@@ -44,27 +35,41 @@ def send_telegram(text: str):
         timeout=15,
     )
 
+def check_venue_online(slug: str) -> bool | None:
+    """Проверяет реальный статус online через API Wolt."""
+    api_url = f"https://restaurant-api.wolt.com/v3/venues/slug/{slug}"
+    headers = {"User-Agent": "Mozilla/5.0"}
+    r = requests.get(api_url, headers=headers, timeout=20)
+    r.raise_for_status()
+    data = r.json()
+
+    results = data.get("results")
+    if isinstance(results, list) and results:
+        return results[0].get("online")
+    if isinstance(data, dict) and "online" in data:
+        return data.get("online")
+    return None
+
 def main():
     if not is_working_hours_baku():
         print("Вне рабочих часов по Баку (08:30-24:00), проверка пропущена.")
         return
 
     urls = parse_urls(RAW_URLS)
-    headers = {"User-Agent": "Mozilla/5.0"}
 
     for url in urls:
+        slug = url.rstrip("/").split("/")[-1]
+        name = get_store_name(url)
         try:
-            r = requests.get(url, headers=headers, timeout=20)
-            r.raise_for_status()
-            page_text = r.text
+            is_online = check_venue_online(slug)
+            print(f"{name} ({slug}): online = {is_online}")
 
-            if any(word.lower() in page_text.lower() for word in CLOSED_KEYWORDS):
-                name = get_store_name(url)
+            if is_online is False:
                 send_telegram(
-                    f"⚠️ Wolt: магазин «{name}» отображается как закрытый или не в сети.\n{url}"
+                    f"⚠️ Wolt: магазин «{name}» сейчас НЕ В СЕТИ."
                 )
-            else:
-                print(f"OK: {url}")
+            elif is_online is None:
+                print(f"Не удалось определить поле online для {slug}")
         except Exception as e:
             print(f"Ошибка при проверке {url}: {e}")
 
